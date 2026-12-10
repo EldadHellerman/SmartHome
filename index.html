@@ -75,51 +75,56 @@ input:focus{outline:none;border-color:#58a6ff}
     <div class="badges">
       <span id="devBadge" class="badge">Offline</span>
       <span id="uartBadge" class="badge err" style="display:none">UART Offline</span>
-      <button type="button" class="icon-btn" onclick="toggleCfg()">MQTT Config</button>
+      <button type="button" class="icon-btn" onclick="toggleCfg()">MQTT Sign In</button>
     </div>
   </div>
 
-  <!-- MQTT CONFIG CARD (COLLAPSIBLE, SAVED IN LOCALSTORAGE) -->
-  <div id="cfgCard" class="card" style="display:none">
+  <!-- HIDDEN SINK FOR CHROME PASSWORD MANAGER NATIVE FORM SUBMIT -->
+  <iframe name="authSink" style="display:none"></iframe>
+
+  <!-- MQTT SIGN-IN CARD -->
+  <div id="cfgCard" class="card">
     <h3>
       <span>MQTT Broker (WSS)</span>
-      <span style="font-size:12px;color:#8b949e;font-weight:400">Stored locally in browser</span>
+      <span style="font-size:12px;color:#8b949e;font-weight:400">Chrome Password Autofill</span>
     </h3>
-    <div class="field-row">
-      <div class="field">
-        <label for="cfgHost">Broker Host</label>
-        <input type="text" id="cfgHost" placeholder="xxxxx.ala.eu-central-1.emqxsl.com">
+    <form id="mqttForm" action="about:blank" method="post" target="authSink" autocomplete="on" onsubmit="handleConnect(event)">
+      <div class="field-row">
+        <div class="field">
+          <label for="cfgHost">Broker Host</label>
+          <input type="text" id="cfgHost" name="host" placeholder="xxxxx.ala.eu-central-1.emqxsl.com" required>
+        </div>
+        <div class="field">
+          <label for="cfgPort">WSS Port</label>
+          <input type="number" id="cfgPort" name="port" value="8084" required>
+        </div>
       </div>
       <div class="field">
-        <label for="cfgPort">WSS Port</label>
-        <input type="number" id="cfgPort" value="8084">
+        <label for="cfgPath">WebSocket Path</label>
+        <input type="text" id="cfgPath" name="path" value="/mqtt" placeholder="/mqtt">
       </div>
-    </div>
-    <div class="field">
-      <label for="cfgPath">WebSocket Path</label>
-      <input type="text" id="cfgPath" value="/mqtt" placeholder="/mqtt">
-    </div>
-    <div class="field">
-      <label for="cfgUser">MQTT Username</label>
-      <input type="text" id="cfgUser">
-    </div>
-    <div class="field">
-      <label for="cfgPass">MQTT Password</label>
-      <input type="password" id="cfgPass">
-    </div>
-    <div class="field">
-      <label for="cfgBase">Base Topic (matches ESP config)</label>
-      <input type="text" id="cfgBase" placeholder="home/bedroom/ac/haier">
-    </div>
-    <label class="chk">
-      <input type="checkbox" id="cfgHideHSwing">
-      <span>Hide Horizontal Louver</span>
-    </label>
-    <label class="chk">
-      <input type="checkbox" id="cfgHideHealth">
-      <span>Hide Health Button</span>
-    </label>
-    <button type="button" class="save-btn" onclick="saveAndConnect()">Save &amp; Connect</button>
+      <div class="field">
+        <label for="cfgUser">MQTT Username</label>
+        <input type="text" id="cfgUser" name="username" autocomplete="username" placeholder="Username">
+      </div>
+      <div class="field">
+        <label for="cfgPass">MQTT Password</label>
+        <input type="password" id="cfgPass" name="password" autocomplete="current-password" placeholder="Password">
+      </div>
+      <div class="field">
+        <label for="cfgBase">Base Topic</label>
+        <input type="text" id="cfgBase" name="baseTopic" value="home/bedroom/ac/haier" placeholder="home/bedroom/ac/haier" required>
+      </div>
+      <label class="chk">
+        <input type="checkbox" id="cfgHideHSwing">
+        <span>Hide Horizontal Louver</span>
+      </label>
+      <label class="chk">
+        <input type="checkbox" id="cfgHideHealth">
+        <span>Hide Health Button</span>
+      </label>
+      <button type="submit" class="save-btn">Connect</button>
+    </form>
   </div>
 
   <!-- MAIN AC CONTROL CARD -->
@@ -176,13 +181,13 @@ input:focus{outline:none;border-color:#58a6ff}
       <button type="button" id="optDisplay" class="opt" onclick="toggleOpt('display')">Display</button>
     </div>
 
-    <div id="statusLine" class="status-line">Configure MQTT broker to connect</div>
+    <div id="statusLine" class="status-line">Click Connect to sign in</div>
   </div>
 
 </div>
 
 <script>
-const STORAGE_KEY = 'haier_ac_mqtt_cfg_v1';
+const STORAGE_KEY = 'haier_ac_mqtt_nonsecret_v1';
 let client = null;
 let cfg = {
   host: '',
@@ -215,20 +220,34 @@ let state = {
 let stepTimer = null;
 let stepInterval = null;
 
-function loadCfg(){
+function loadNonSecretCfg(){
   try{
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-    cfg = Object.assign(cfg, saved);
+    if(saved.host) cfg.host = saved.host;
+    if(saved.port) cfg.port = Number(saved.port);
+    if(saved.path) cfg.path = saved.path;
+    if(saved.base) cfg.base = saved.base;
+    cfg.hideHSwing = !!saved.hideHSwing;
+    cfg.hideHealth = !!saved.hideHealth;
   }catch(e){}
-  document.getElementById('cfgHost').value = cfg.host || '';
-  document.getElementById('cfgPort').value = cfg.port || 8084;
-  document.getElementById('cfgPath').value = cfg.path || '/mqtt';
-  document.getElementById('cfgUser').value = cfg.user || '';
-  document.getElementById('cfgPass').value = cfg.pass || '';
-  document.getElementById('cfgBase').value = cfg.base || 'home/bedroom/ac/haier';
-  document.getElementById('cfgHideHSwing').checked = !!cfg.hideHSwing;
-  document.getElementById('cfgHideHealth').checked = !!cfg.hideHealth;
-  if(!cfg.host) document.getElementById('cfgCard').style.display = 'block';
+
+  document.getElementById('cfgHost').value = cfg.host;
+  document.getElementById('cfgPort').value = cfg.port;
+  document.getElementById('cfgPath').value = cfg.path;
+  document.getElementById('cfgBase').value = cfg.base;
+  document.getElementById('cfgHideHSwing').checked = cfg.hideHSwing;
+  document.getElementById('cfgHideHealth').checked = cfg.hideHealth;
+}
+
+function saveNonSecretCfg(){
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    host: cfg.host,
+    port: cfg.port,
+    path: cfg.path,
+    base: cfg.base,
+    hideHSwing: cfg.hideHSwing,
+    hideHealth: cfg.hideHealth
+  }));
 }
 
 function toggleCfg(){
@@ -236,7 +255,8 @@ function toggleCfg(){
   el.style.display = (el.style.display === 'none') ? 'block' : 'none';
 }
 
-function saveAndConnect(){
+function handleConnect(ev){
+  // Native submit into authSink iframe triggers Chrome Password Manager
   cfg.host = document.getElementById('cfgHost').value.trim();
   cfg.port = parseInt(document.getElementById('cfgPort').value, 10) || 8084;
   cfg.path = document.getElementById('cfgPath').value.trim() || '/mqtt';
@@ -245,7 +265,8 @@ function saveAndConnect(){
   cfg.base = document.getElementById('cfgBase').value.trim().replace(/\/+$/, '');
   cfg.hideHSwing = document.getElementById('cfgHideHSwing').checked;
   cfg.hideHealth = document.getElementById('cfgHideHealth').checked;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+
+  saveNonSecretCfg();
   document.getElementById('cfgCard').style.display = 'none';
   render();
   connectMqtt();
@@ -302,7 +323,7 @@ function connectMqtt(){
       try{
         const d = JSON.parse(str);
         state.devOnline = true;
-        if(d.pwr !== undefined)      state.pwr = d.pwr ? 1 : 0;
+        if(d.pwr !== undefined)        state.pwr = d.pwr ? 1 : 0;
         if(d.temp !== undefined)       state.temp = Number(d.temp);
         if(d.roomTemp !== undefined)   state.roomTemp = Number(d.roomTemp);
         if(d.mode !== undefined)       state.mode = String(d.mode).toLowerCase();
@@ -331,7 +352,7 @@ function publishCmd(patch){
     return;
   }
   const cmd = {
-    pwr:   state.pwr,
+    pwr:     state.pwr,
     mode:    state.mode,
     temp:    state.temp,
     fan:     state.fan,
@@ -449,9 +470,8 @@ function render(){
   document.getElementById('optHealth').style.display = cfg.hideHealth ? 'none' : '';
 }
 
-loadCfg();
+loadNonSecretCfg();
 render();
-if(cfg.host) connectMqtt();
 </script>
 </body>
 </html>
