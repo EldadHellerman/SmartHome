@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Haier Buzz 11 — Remote Control</title>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,sans-serif;background:#0f1115;color:#e4e6eb;margin:0;padding:14px 18px;font-size:15px}
+.wrap{max-width:520px;margin:0 auto}
+.topbar{display:flex;justify-content:space-between;align-items:center;background:#181b20;border:1px solid #2a2f3a;border-radius:12px;padding:12px 16px;margin-bottom:14px}
+.title-row{display:flex;align-items:center;gap:9px;font-weight:700;font-size:16px}
+.dot{width:10px;height:10px;border-radius:50%;background:#f85149;display:inline-block;flex-shrink:0}
+.dot.ok{background:#3fb950;box-shadow:0 0 8px #3fb950}
+.dot.warn{background:#d29922}
+.badges{display:flex;align-items:center;gap:8px}
+.badge{font-size:12px;font-weight:600;padding:3px 8px;border-radius:6px;background:#242933;color:#8b949e;border:1px solid #30363d}
+.badge.err{background:rgba(248,81,73,.15);color:#f85149;border-color:#f85149}
+.icon-btn{background:#242933;border:1px solid #363e4d;color:#e4e6eb;border-radius:8px;padding:6px 10px;font-size:13px;font-weight:600;cursor:pointer}
+.icon-btn:hover{background:#2d3340}
+
+.card{background:#181b20;border:1px solid #2a2f3a;border-radius:12px;padding:16px;margin-bottom:14px;transition:opacity .2s}
+.card.standby{opacity:.72}
+.card h3{margin:0 0 12px 0;font-size:15px;color:#f0f6fc;border-bottom:1px solid #262b36;padding-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+
+/* Hero Temperature & Power Row */
+.hero{display:grid;grid-template-columns:56px 1fr 52px;align-items:center;gap:12px;padding:6px 0 14px}
+.pwr-btn{width:56px;height:56px;border-radius:50%;border:2px solid #f85149;background:rgba(248,81,73,.12);color:#f85149;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:.15s}
+.pwr-btn.on{border-color:#3fb950;background:rgba(63,185,80,.18);color:#3fb950;box-shadow:0 0 14px rgba(63,185,80,.35)}
+.temp-box{display:flex;align-items:center;justify-content:center;gap:14px}
+.step-btn{width:44px;height:44px;border-radius:10px;background:#242933;border:1px solid #363e4d;color:#e4e6eb;font-size:22px;font-weight:700;cursor:pointer;user-select:none}
+.step-btn:hover:not(:disabled){background:#2d3340;border-color:#58a6ff}
+.step-btn:disabled{opacity:.35;cursor:not-allowed}
+.temp-readout{text-align:center;min-width:96px}
+.temp-val{font-size:38px;font-weight:800;line-height:1;letter-spacing:-1px}
+.room-val{font-size:12.5px;color:#8b949e;margin-top:4px}
+.comp-box{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:#8b949e}
+.comp-ico{width:28px;height:28px;color:#484f58;transition:.2s}
+.comp-ico.active{color:#3fb950;filter:drop-shadow(0 0 6px rgba(63,185,80,.4))}
+
+/* Control Grids */
+.lbl{font-size:12.5px;font-weight:600;color:#8b949e;margin:10px 0 6px}
+.btn-grid{display:grid;gap:7px}
+.g5{grid-template-columns:repeat(5,1fr)}
+.g4{grid-template-columns:repeat(4,1fr)}
+.g3{grid-template-columns:repeat(3,1fr)}
+.opt{background:#0d1117;border:1px solid #30363d;color:#c9d1d9;border-radius:8px;padding:9px 4px;font-size:13px;font-weight:600;cursor:pointer;text-align:center;transition:.12s}
+.opt:hover:not(:disabled){border-color:#58a6ff}
+.opt.active{background:#1f6feb;border-color:#58a6ff;color:#fff}
+.opt:disabled{opacity:.32;cursor:not-allowed}
+
+/* Config Panel */
+.field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+.field label{font-size:12.5px;font-weight:600;color:#8b949e}
+.field-row{display:grid;grid-template-columns:1fr 110px;gap:8px}
+input[type="text"],input[type="password"],input[type="number"]{width:100%;background:#0d1117;color:#e4e6eb;border:1px solid #30363d;border-radius:8px;padding:8px 10px;font-size:14px}
+input:focus{outline:none;border-color:#58a6ff}
+.chk{display:flex;align-items:center;gap:8px;margin:6px 0 10px;cursor:pointer;font-size:13.5px}
+.chk input{width:16px;height:16px;accent-color:#1f6feb}
+.save-btn{width:100%;background:#238636;border:1px solid #3fb950;color:#fff;border-radius:9px;padding:10px;font-size:14.5px;font-weight:600;cursor:pointer}
+.save-btn:hover{background:#2ea043}
+.status-line{font-size:12.5px;color:#8b949e;text-align:center;margin-top:8px;min-height:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- TOP BAR -->
+  <div class="topbar">
+    <div class="title-row">
+      <span id="mqttDot" class="dot" title="MQTT Disconnected"></span>
+      <span>Haier Buzz 11</span>
+    </div>
+    <div class="badges">
+      <span id="devBadge" class="badge">Offline</span>
+      <span id="uartBadge" class="badge err" style="display:none">UART Offline</span>
+      <button type="button" class="icon-btn" onclick="toggleCfg()">MQTT Config</button>
+    </div>
+  </div>
+
+  <!-- MQTT CONFIG CARD (COLLAPSIBLE, SAVED IN LOCALSTORAGE) -->
+  <div id="cfgCard" class="card" style="display:none">
+    <h3>
+      <span>MQTT Broker (WSS)</span>
+      <span style="font-size:12px;color:#8b949e;font-weight:400">Stored locally in browser</span>
+    </h3>
+    <div class="field-row">
+      <div class="field">
+        <label for="cfgHost">Broker Host</label>
+        <input type="text" id="cfgHost" placeholder="xxxxx.ala.eu-central-1.emqxsl.com">
+      </div>
+      <div class="field">
+        <label for="cfgPort">WSS Port</label>
+        <input type="number" id="cfgPort" value="8084">
+      </div>
+    </div>
+    <div class="field">
+      <label for="cfgPath">WebSocket Path</label>
+      <input type="text" id="cfgPath" value="/mqtt" placeholder="/mqtt">
+    </div>
+    <div class="field">
+      <label for="cfgUser">MQTT Username</label>
+      <input type="text" id="cfgUser">
+    </div>
+    <div class="field">
+      <label for="cfgPass">MQTT Password</label>
+      <input type="password" id="cfgPass">
+    </div>
+    <div class="field">
+      <label for="cfgBase">Base Topic (matches ESP config)</label>
+      <input type="text" id="cfgBase" placeholder="home/bedroom/ac/haier">
+    </div>
+    <label class="chk">
+      <input type="checkbox" id="cfgHideHSwing">
+      <span>Hide Horizontal Louver</span>
+    </label>
+    <label class="chk">
+      <input type="checkbox" id="cfgHideHealth">
+      <span>Hide Health Button</span>
+    </label>
+    <button type="button" class="save-btn" onclick="saveAndConnect()">Save &amp; Connect</button>
+  </div>
+
+  <!-- MAIN AC CONTROL CARD -->
+  <div id="ctrlCard" class="card standby">
+    <div class="hero">
+      <button type="button" id="btnPower" class="pwr-btn" onclick="togglePower()" title="Power">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
+        </svg>
+      </button>
+
+      <div class="temp-box">
+        <button type="button" id="btnMinus" class="step-btn" onmousedown="startStep(-1)" onmouseup="stopStep()" onmouseleave="stopStep()" ontouchstart="startStep(-1,event)" ontouchend="stopStep()">&minus;</button>
+        <div class="temp-readout">
+          <div id="tempVal" class="temp-val">24&deg;</div>
+          <div id="roomVal" class="room-val">Room: --</div>
+        </div>
+        <button type="button" id="btnPlus" class="step-btn" onmousedown="startStep(1)" onmouseup="stopStep()" onmouseleave="stopStep()" ontouchstart="startStep(1,event)" ontouchend="stopStep()">+</button>
+      </div>
+
+      <div class="comp-box" title="Compressor">
+        <svg id="compIco" class="comp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="4" y="6" width="16" height="13" rx="3"/>
+          <path d="M8 6V4h8v2M12 10v5M9.5 12.5h5"/>
+        </svg>
+        <span id="compLbl">IDLE</span>
+      </div>
+    </div>
+
+    <div class="lbl">Mode</div>
+    <div class="btn-grid g5">
+      <button type="button" class="opt" data-mode="cool" onclick="setMode('cool')">Cool</button>
+      <button type="button" class="opt" data-mode="heat" onclick="setMode('heat')">Heat</button>
+      <button type="button" class="opt" data-mode="auto" onclick="setMode('auto')">Auto</button>
+      <button type="button" class="opt" data-mode="dry"  onclick="setMode('dry')">Dry</button>
+      <button type="button" class="opt" data-mode="fan"  onclick="setMode('fan')">Fan</button>
+    </div>
+
+    <div class="lbl">Fan Speed</div>
+    <div class="btn-grid g4">
+      <button type="button" class="opt" data-fan="auto" onclick="setFan('auto')">Auto</button>
+      <button type="button" class="opt" data-fan="low"  onclick="setFan('low')">Low</button>
+      <button type="button" class="opt" data-fan="mid"  onclick="setFan('mid')">Mid</button>
+      <button type="button" class="opt" data-fan="high" onclick="setFan('high')">High</button>
+    </div>
+
+    <div class="lbl">Louver &amp; Options</div>
+    <div id="optGrid" class="btn-grid g3">
+      <button type="button" id="optVSwing"  class="opt" onclick="toggleOpt('vswing')">V-Swing</button>
+      <button type="button" id="optHSwing"  class="opt" onclick="toggleOpt('hswing')">H-Swing</button>
+      <button type="button" id="optQuiet"   class="opt" onclick="toggleOpt('quiet')">Quiet</button>
+      <button type="button" id="optTurbo"   class="opt" onclick="toggleOpt('turbo')">Turbo</button>
+      <button type="button" id="optHealth"  class="opt" onclick="toggleOpt('health')">Health</button>
+      <button type="button" id="optDisplay" class="opt" onclick="toggleOpt('display')">Display</button>
+    </div>
+
+    <div id="statusLine" class="status-line">Configure MQTT broker to connect</div>
+  </div>
+
+</div>
+
+<script>
+const STORAGE_KEY = 'haier_ac_mqtt_cfg_v1';
+let client = null;
+let cfg = {
+  host: '',
+  port: 8084,
+  path: '/mqtt',
+  user: '',
+  pass: '',
+  base: 'home/bedroom/ac/haier',
+  hideHSwing: false,
+  hideHealth: false
+};
+
+let state = {
+  pwr: 0,
+  temp: 24,
+  roomTemp: null,
+  mode: 'cool',
+  fan: 'auto',
+  vswing: 0,
+  hswing: 0,
+  quiet: 0,
+  turbo: 0,
+  health: 0,
+  display: 1,
+  compressor: 0,
+  uartOnline: 1,
+  devOnline: false
+};
+
+let stepTimer = null;
+let stepInterval = null;
+
+function loadCfg(){
+  try{
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    cfg = Object.assign(cfg, saved);
+  }catch(e){}
+  document.getElementById('cfgHost').value = cfg.host || '';
+  document.getElementById('cfgPort').value = cfg.port || 8084;
+  document.getElementById('cfgPath').value = cfg.path || '/mqtt';
+  document.getElementById('cfgUser').value = cfg.user || '';
+  document.getElementById('cfgPass').value = cfg.pass || '';
+  document.getElementById('cfgBase').value = cfg.base || 'home/bedroom/ac/haier';
+  document.getElementById('cfgHideHSwing').checked = !!cfg.hideHSwing;
+  document.getElementById('cfgHideHealth').checked = !!cfg.hideHealth;
+  if(!cfg.host) document.getElementById('cfgCard').style.display = 'block';
+}
+
+function toggleCfg(){
+  const el = document.getElementById('cfgCard');
+  el.style.display = (el.style.display === 'none') ? 'block' : 'none';
+}
+
+function saveAndConnect(){
+  cfg.host = document.getElementById('cfgHost').value.trim();
+  cfg.port = parseInt(document.getElementById('cfgPort').value, 10) || 8084;
+  cfg.path = document.getElementById('cfgPath').value.trim() || '/mqtt';
+  cfg.user = document.getElementById('cfgUser').value.trim();
+  cfg.pass = document.getElementById('cfgPass').value;
+  cfg.base = document.getElementById('cfgBase').value.trim().replace(/\/+$/, '');
+  cfg.hideHSwing = document.getElementById('cfgHideHSwing').checked;
+  cfg.hideHealth = document.getElementById('cfgHideHealth').checked;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+  document.getElementById('cfgCard').style.display = 'none';
+  render();
+  connectMqtt();
+}
+
+function setMqttStatus(status, text){
+  const dot = document.getElementById('mqttDot');
+  dot.className = 'dot' + (status === 'ok' ? ' ok' : status === 'warn' ? ' warn' : '');
+  dot.title = text;
+  document.getElementById('statusLine').textContent = text;
+}
+
+function connectMqtt(){
+  if(client){
+    try{ client.end(true); }catch(e){}
+    client = null;
+  }
+  if(!cfg.host || !cfg.base){
+    setMqttStatus('err', 'Set MQTT Broker Host & Base Topic');
+    return;
+  }
+
+  const url = `wss://${cfg.host}:${cfg.port}${cfg.path.startsWith('/') ? cfg.path : '/' + cfg.path}`;
+  setMqttStatus('warn', `Connecting to ${cfg.host}...`);
+
+  client = mqtt.connect(url, {
+    clientId: 'haier_gh_' + Math.random().toString(16).slice(2, 8),
+    username: cfg.user || undefined,
+    password: cfg.pass || undefined,
+    clean: true,
+    reconnectPeriod: 4000,
+    connectTimeout: 10000
+  });
+
+  client.on('connect', () => {
+    setMqttStatus('ok', `Connected (${cfg.base})`);
+    client.subscribe(`${cfg.base}/state`, {qos: 0});
+    client.subscribe(`${cfg.base}/status`, {qos: 0});
+  });
+
+  client.on('reconnect', () => setMqttStatus('warn', 'Reconnecting to broker...'));
+  client.on('offline',   () => setMqttStatus('err',  'Broker offline'));
+  client.on('error',     (err) => setMqttStatus('err', 'MQTT error: ' + err.message));
+
+  client.on('message', (topic, payload) => {
+    const str = payload.toString();
+    if(topic === `${cfg.base}/status`){
+      const online = (str === 'online' || str === '1' || str.includes('"online":1') || str.includes('"online":true'));
+      state.devOnline = online;
+      render();
+      return;
+    }
+    if(topic === `${cfg.base}/state`){
+      try{
+        const d = JSON.parse(str);
+        state.devOnline = true;
+        if(d.pwr !== undefined)      state.pwr = d.pwr ? 1 : 0;
+        if(d.temp !== undefined)       state.temp = Number(d.temp);
+        if(d.roomTemp !== undefined)   state.roomTemp = Number(d.roomTemp);
+        if(d.mode !== undefined)       state.mode = String(d.mode).toLowerCase();
+        if(d.fan !== undefined)        state.fan = String(d.fan).toLowerCase();
+        if(d.vswing !== undefined)     state.vswing = d.vswing ? 1 : 0;
+        if(d.hswing !== undefined)     state.hswing = d.hswing ? 1 : 0;
+        if(d.quiet !== undefined)      state.quiet = d.quiet ? 1 : 0;
+        if(d.turbo !== undefined)      state.turbo = d.turbo ? 1 : 0;
+        if(d.health !== undefined)     state.health = d.health ? 1 : 0;
+        if(d.display !== undefined)    state.display = d.display ? 1 : 0;
+        if(d.compressor !== undefined) state.compressor = d.compressor ? 1 : 0;
+        if(d.uartOnline !== undefined) state.uartOnline = d.uartOnline ? 1 : 0;
+        render();
+      }catch(e){}
+    }
+  });
+}
+
+function publishCmd(patch){
+  Object.assign(state, patch);
+  enforceMatrix();
+  render();
+
+  if(!client || !client.connected){
+    setMqttStatus('err', 'Not connected to MQTT broker');
+    return;
+  }
+  const cmd = {
+    pwr:   state.pwr,
+    mode:    state.mode,
+    temp:    state.temp,
+    fan:     state.fan,
+    vswing:  state.vswing,
+    hswing:  state.hswing,
+    quiet:   state.quiet,
+    turbo:   state.turbo,
+    health:  state.health,
+    display: state.display
+  };
+  client.publish(`${cfg.base}/cmd`, JSON.stringify(cmd), {qos: 0, retain: false});
+  setMqttStatus('ok', `Sent command (${new Date().toLocaleTimeString()})`);
+}
+
+function enforceMatrix(){
+  if(state.mode === 'fan'){
+    if(state.fan === 'auto') state.fan = 'low';
+    state.quiet = 0;
+    state.turbo = 0;
+  }else if(state.mode === 'dry'){
+    state.quiet = 0;
+    state.turbo = 0;
+  }
+}
+
+function togglePower(){
+  publishCmd({pwr: state.pwr ? 0 : 1});
+}
+
+function setMode(m){
+  const patch = {mode: m, pwr: 1};
+  if(m === 'fan' && state.fan === 'auto') patch.fan = 'low';
+  if(m === 'fan' || m === 'dry'){ patch.quiet = 0; patch.turbo = 0; }
+  publishCmd(patch);
+}
+
+function setFan(f){
+  if(state.mode === 'fan' && f === 'auto') return;
+  publishCmd({fan: f, pwr: 1});
+}
+
+function toggleOpt(key){
+  if((key === 'quiet' || key === 'turbo') && (state.mode === 'fan' || state.mode === 'dry')) return;
+  const next = state[key] ? 0 : 1;
+  const patch = {[key]: next};
+  if(key === 'quiet' && next) patch.turbo = 0;
+  if(key === 'turbo' && next) patch.quiet = 0;
+  publishCmd(patch);
+}
+
+function stepTemp(delta){
+  if(state.mode === 'fan') return;
+  const next = Math.min(30, Math.max(16, (state.temp || 24) + delta));
+  if(next !== state.temp) publishCmd({temp: next, pwr: 1});
+}
+
+function startStep(delta, ev){
+  if(ev) ev.preventDefault();
+  stepTemp(delta);
+  stopStep();
+  stepTimer = setTimeout(() => {
+    stepInterval = setInterval(() => stepTemp(delta), 220);
+  }, 450);
+}
+function stopStep(){
+  clearTimeout(stepTimer);
+  clearInterval(stepInterval);
+}
+
+function render(){
+  const ctrl = document.getElementById('ctrlCard');
+  ctrl.className = 'card' + (state.pwr ? '' : ' standby');
+
+  const devBadge = document.getElementById('devBadge');
+  devBadge.textContent = state.devOnline ? 'ESP Online' : 'ESP Offline';
+  devBadge.style.color = state.devOnline ? '#3fb950' : '#8b949e';
+
+  const uartBadge = document.getElementById('uartBadge');
+  uartBadge.style.display = (state.devOnline && !state.uartOnline) ? 'inline-block' : 'none';
+
+  document.getElementById('btnPower').className = 'pwr-btn' + (state.pwr ? ' on' : '');
+
+  const isFan = (state.mode === 'fan');
+  document.getElementById('tempVal').innerHTML = isFan ? 'FAN' : `${state.temp}&deg;`;
+  document.getElementById('roomVal').textContent = (state.roomTemp !== null && !isNaN(state.roomTemp))
+    ? `Room: ${state.roomTemp}\u00B0C` : 'Room: --';
+  document.getElementById('btnMinus').disabled = isFan || state.temp <= 16;
+  document.getElementById('btnPlus').disabled  = isFan || state.temp >= 30;
+
+  const compIco = document.getElementById('compIco');
+  compIco.setAttribute('class', 'comp-ico' + (state.compressor ? ' active' : ''));
+  document.getElementById('compLbl').textContent = state.compressor ? 'RUN' : 'IDLE';
+
+  document.querySelectorAll('[data-mode]').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === state.mode);
+  });
+
+  document.querySelectorAll('[data-fan]').forEach(b => {
+    b.classList.toggle('active', b.dataset.fan === state.fan);
+    b.disabled = (isFan && b.dataset.fan === 'auto');
+  });
+
+  const noQT = (state.mode === 'fan' || state.mode === 'dry');
+  document.getElementById('optVSwing').classList.toggle('active', !!state.vswing);
+  document.getElementById('optHSwing').classList.toggle('active', !!state.hswing);
+  document.getElementById('optQuiet').classList.toggle('active',  !!state.quiet);
+  document.getElementById('optTurbo').classList.toggle('active',  !!state.turbo);
+  document.getElementById('optHealth').classList.toggle('active', !!state.health);
+  document.getElementById('optDisplay').classList.toggle('active',!!state.display);
+
+  document.getElementById('optQuiet').disabled = noQT;
+  document.getElementById('optTurbo').disabled = noQT;
+
+  document.getElementById('optHSwing').style.display = cfg.hideHSwing ? 'none' : '';
+  document.getElementById('optHealth').style.display = cfg.hideHealth ? 'none' : '';
+}
+
+loadCfg();
+render();
+if(cfg.host) connectMqtt();
+</script>
+</body>
+</html>
