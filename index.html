@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f1115">
+<link rel="manifest" href="manifest.json">
 <title>Haier Buzz 11 — Remote Control</title>
 <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 <style>
@@ -58,8 +60,11 @@ input[type="text"],input[type="password"],input[type="number"]{width:100%;backgr
 input:focus{outline:none;border-color:#58a6ff}
 .chk{display:flex;align-items:center;gap:8px;margin:6px 0 10px;cursor:pointer;font-size:13.5px}
 .chk input{width:16px;height:16px;accent-color:#1f6feb}
-.save-btn{width:100%;background:#238636;border:1px solid #3fb950;color:#fff;border-radius:9px;padding:10px;font-size:14.5px;font-weight:600;cursor:pointer}
+.btn-row{display:flex;gap:8px}
+.save-btn{flex:1;background:#238636;border:1px solid #3fb950;color:#fff;border-radius:9px;padding:10px;font-size:14.5px;font-weight:600;cursor:pointer}
 .save-btn:hover{background:#2ea043}
+.clear-btn{background:#242933;border:1px solid #363e4d;color:#f85149;border-radius:9px;padding:10px 14px;font-size:14px;font-weight:600;cursor:pointer}
+.clear-btn:hover{background:#2d3340}
 .status-line{font-size:12.5px;color:#8b949e;text-align:center;margin-top:8px;min-height:16px}
 </style>
 </head>
@@ -75,45 +80,42 @@ input:focus{outline:none;border-color:#58a6ff}
     <div class="badges">
       <span id="devBadge" class="badge">Offline</span>
       <span id="uartBadge" class="badge err" style="display:none">UART Offline</span>
-      <button type="button" class="icon-btn" onclick="toggleCfg()">MQTT Sign In</button>
+      <button type="button" class="icon-btn" onclick="toggleCfg()">MQTT Config</button>
     </div>
   </div>
 
-  <!-- HIDDEN SINK FOR CHROME PASSWORD MANAGER NATIVE FORM SUBMIT -->
-  <iframe name="authSink" style="display:none"></iframe>
-
-  <!-- MQTT SIGN-IN CARD -->
+  <!-- MQTT SIGN-IN CARD (ENCRYPTED LOCAL AUTO-LOGIN) -->
   <div id="cfgCard" class="card">
     <h3>
       <span>MQTT Broker (WSS)</span>
-      <span style="font-size:12px;color:#8b949e;font-weight:400">Chrome Password Autofill</span>
+      <span style="font-size:12px;color:#8b949e;font-weight:400">Encrypted auto-login</span>
     </h3>
-    <form id="mqttForm" action="about:blank" method="post" target="authSink" autocomplete="on" onsubmit="handleConnect(event)">
+    <form id="mqttForm" onsubmit="handleConnect(event)">
       <div class="field-row">
         <div class="field">
           <label for="cfgHost">Broker Host</label>
-          <input type="text" id="cfgHost" name="host" placeholder="xxxxx.ala.eu-central-1.emqxsl.com" required>
+          <input type="text" id="cfgHost" placeholder="xxxxx.ala.eu-central-1.emqxsl.com" required>
         </div>
         <div class="field">
           <label for="cfgPort">WSS Port</label>
-          <input type="number" id="cfgPort" name="port" value="8084" required>
+          <input type="number" id="cfgPort" value="8084" required>
         </div>
       </div>
       <div class="field">
         <label for="cfgPath">WebSocket Path</label>
-        <input type="text" id="cfgPath" name="path" value="/mqtt" placeholder="/mqtt">
-      </div>
-      <div class="field">
-        <label for="cfgUser">MQTT Username</label>
-        <input type="text" id="cfgUser" name="username" autocomplete="username" placeholder="Username">
-      </div>
-      <div class="field">
-        <label for="cfgPass">MQTT Password</label>
-        <input type="password" id="cfgPass" name="password" autocomplete="current-password" placeholder="Password">
+        <input type="text" id="cfgPath" value="/mqtt" placeholder="/mqtt">
       </div>
       <div class="field">
         <label for="cfgBase">Base Topic</label>
-        <input type="text" id="cfgBase" name="baseTopic" value="home/bedroom/ac/haier" placeholder="home/bedroom/ac/haier" required>
+        <input type="text" id="cfgBase" value="home/bedroom/ac/haier" placeholder="home/bedroom/ac/haier" required>
+      </div>
+      <div class="field">
+        <label for="cfgUser">MQTT Username</label>
+        <input type="text" id="cfgUser" autocomplete="username" placeholder="Username">
+      </div>
+      <div class="field">
+        <label for="cfgPass">MQTT Password</label>
+        <input type="password" id="cfgPass" autocomplete="current-password" placeholder="Password (blank = keep saved)">
       </div>
       <label class="chk">
         <input type="checkbox" id="cfgHideHSwing">
@@ -123,7 +125,10 @@ input:focus{outline:none;border-color:#58a6ff}
         <input type="checkbox" id="cfgHideHealth">
         <span>Hide Health Button</span>
       </label>
-      <button type="submit" class="save-btn">Connect</button>
+      <div class="btn-row">
+        <button type="submit" class="save-btn">Save &amp; Connect</button>
+        <button type="button" class="clear-btn" onclick="forgetCreds()" title="Clear saved credentials">Forget</button>
+      </div>
     </form>
   </div>
 
@@ -181,13 +186,17 @@ input:focus{outline:none;border-color:#58a6ff}
       <button type="button" id="optDisplay" class="opt" onclick="toggleOpt('display')">Display</button>
     </div>
 
-    <div id="statusLine" class="status-line">Click Connect to sign in</div>
+    <div id="statusLine" class="status-line">Enter MQTT broker settings to connect</div>
   </div>
 
 </div>
 
 <script>
 const STORAGE_KEY = 'haier_ac_mqtt_nonsecret_v1';
+const AUTH_KEY    = 'haier_ac_enc_auth_v1';
+const IDB_NAME    = 'haier_ac_keystore';
+const IDB_STORE   = 'keys';
+
 let client = null;
 let cfg = {
   host: '',
@@ -219,6 +228,103 @@ let state = {
 
 let stepTimer = null;
 let stepInterval = null;
+
+function getCryptoKey(){
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      const getReq = store.get('mqtt_aes');
+      getReq.onsuccess = async () => {
+        if(getReq.result){
+          resolve(getReq.result);
+          return;
+        }
+        try{
+          const key = await crypto.subtle.generateKey(
+            {name: 'AES-GCM', length: 256},
+            false,
+            ['encrypt', 'decrypt']
+          );
+          const putTx = db.transaction(IDB_STORE, 'readwrite');
+          putTx.objectStore(IDB_STORE).put(key, 'mqtt_aes');
+          putTx.oncomplete = () => resolve(key);
+          putTx.onerror = () => reject(putTx.error);
+        }catch(err){
+          reject(err);
+        }
+      };
+      getReq.onerror = () => reject(getReq.error);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveEncryptedCreds(user, pass){
+  if(!user && !pass){
+    localStorage.removeItem(AUTH_KEY);
+    return;
+  }
+  const key = await getCryptoKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt(
+    {name: 'AES-GCM', iv},
+    key,
+    new TextEncoder().encode(pass)
+  );
+  localStorage.setItem(AUTH_KEY, JSON.stringify({
+    u: user,
+    iv: Array.from(iv),
+    ct: Array.from(new Uint8Array(ct))
+  }));
+}
+
+async function autoUnlockAndConnect(){
+  const raw = localStorage.getItem(AUTH_KEY);
+  if(!cfg.host) return;
+  if(!raw){
+    // Host configured without auth (e.g. anonymous broker)
+    if(cfg.user === '' && localStorage.getItem(STORAGE_KEY)){
+      document.getElementById('cfgCard').style.display = 'none';
+      connectMqtt();
+    }
+    return;
+  }
+  try{
+    const {u, iv, ct} = JSON.parse(raw);
+    const key = await getCryptoKey();
+    const pt = await crypto.subtle.decrypt(
+      {name: 'AES-GCM', iv: new Uint8Array(iv)},
+      key,
+      new Uint8Array(ct)
+    );
+    cfg.user = u || '';
+    cfg.pass = new TextDecoder().decode(pt);
+    document.getElementById('cfgUser').value = cfg.user;
+    document.getElementById('cfgCard').style.display = 'none';
+    connectMqtt();
+  }catch(e){
+    document.getElementById('cfgCard').style.display = 'block';
+    setMqttStatus('warn', 'Saved credentials expired — enter password');
+  }
+}
+
+function forgetCreds(){
+  localStorage.removeItem(AUTH_KEY);
+  indexedDB.deleteDatabase(IDB_NAME);
+  cfg.user = '';
+  cfg.pass = '';
+  document.getElementById('cfgUser').value = '';
+  document.getElementById('cfgPass').value = '';
+  if(client){
+    try{ client.end(true); }catch(e){}
+    client = null;
+  }
+  setMqttStatus('err', 'Saved credentials cleared');
+}
 
 function loadNonSecretCfg(){
   try{
@@ -255,18 +361,30 @@ function toggleCfg(){
   el.style.display = (el.style.display === 'none') ? 'block' : 'none';
 }
 
-function handleConnect(ev){
-  // Native submit into authSink iframe triggers Chrome Password Manager
+async function handleConnect(ev){
+  ev.preventDefault();
   cfg.host = document.getElementById('cfgHost').value.trim();
   cfg.port = parseInt(document.getElementById('cfgPort').value, 10) || 8084;
   cfg.path = document.getElementById('cfgPath').value.trim() || '/mqtt';
-  cfg.user = document.getElementById('cfgUser').value.trim();
-  cfg.pass = document.getElementById('cfgPass').value;
   cfg.base = document.getElementById('cfgBase').value.trim().replace(/\/+$/, '');
+  cfg.user = document.getElementById('cfgUser').value.trim();
+
+  const enteredPass = document.getElementById('cfgPass').value;
+  if(enteredPass.length > 0){
+    cfg.pass = enteredPass;
+  }
+
   cfg.hideHSwing = document.getElementById('cfgHideHSwing').checked;
   cfg.hideHealth = document.getElementById('cfgHideHealth').checked;
 
   saveNonSecretCfg();
+  try{
+    await saveEncryptedCreds(cfg.user, cfg.pass);
+  }catch(e){
+    setMqttStatus('warn', 'Could not persist encrypted credentials: ' + e.message);
+  }
+
+  document.getElementById('cfgPass').value = '';
   document.getElementById('cfgCard').style.display = 'none';
   render();
   connectMqtt();
@@ -470,8 +588,13 @@ function render(){
   document.getElementById('optHealth').style.display = cfg.hideHealth ? 'none' : '';
 }
 
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
 loadNonSecretCfg();
 render();
+autoUnlockAndConnect();
 </script>
 </body>
 </html>
